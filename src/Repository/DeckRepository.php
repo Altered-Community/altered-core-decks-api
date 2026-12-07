@@ -4,6 +4,7 @@ namespace App\Repository;
 
 use App\Entity\Deck;
 use App\Entity\User;
+use App\Util\TextSearch;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\ORM\Query\ResultSetMappingBuilder;
 use Doctrine\Persistence\ManagerRegistry;
@@ -138,8 +139,10 @@ class DeckRepository extends ServiceEntityRepository
         $params += $heroFactionParams;
 
         if (null !== $cardName) {
-            $where .= ' AND EXISTS (SELECT 1 FROM deck_card dc WHERE dc.deck_id = d.id AND dc.name ILIKE :cardName)';
-            $params['cardName'] = '%'.$cardName.'%';
+            $cardNameCond = $this->buildUnaccentSearchCondition('dc.name', $cardName, 'cardName', $params);
+            if ('' !== $cardNameCond) {
+                $where .= " AND EXISTS (SELECT 1 FROM deck_card dc WHERE dc.deck_id = d.id AND {$cardNameCond})";
+            }
         }
 
         if (null !== $cardRef) {
@@ -148,8 +151,10 @@ class DeckRepository extends ServiceEntityRepository
         }
 
         if (null !== $name) {
-            $where .= ' AND d.name LIKE :name';
-            $params['name'] = '%'.$name.'%';
+            $nameCond = $this->buildUnaccentSearchCondition('d.name', $name, 'name', $params);
+            if ('' !== $nameCond) {
+                $where .= " AND {$nameCond}";
+            }
         }
 
         if (null !== $format) {
@@ -158,6 +163,29 @@ class DeckRepository extends ServiceEntityRepository
         }
 
         return [$where, $params];
+    }
+
+    /**
+     * Build a case- and accent-insensitive multi-term PostgreSQL condition using unaccent().
+     *
+     * @param array<string, mixed> $params
+     */
+    private function buildUnaccentSearchCondition(string $columnExpr, string $rawQuery, string $paramPrefix, array &$params): string
+    {
+        $terms = TextSearch::terms($rawQuery);
+        if ([] === $terms) {
+            return '';
+        }
+
+        $normalizedExpr = "replace(replace(unaccent({$columnExpr}), '’', ''''), '‘', '''')";
+        $clauses = [];
+        foreach ($terms as $i => $term) {
+            $key = $paramPrefix.'_'.$i;
+            $clauses[] = "{$normalizedExpr} ILIKE :{$key}";
+            $params[$key] = '%'.TextSearch::escapeLike($term).'%';
+        }
+
+        return '('.implode(' AND ', $clauses).')';
     }
 
     /**
@@ -244,8 +272,10 @@ class DeckRepository extends ServiceEntityRepository
         $params = ['userId' => (string) $user->getId()];
 
         if ('' !== $name) {
-            $conditions[] = 'd.name ILIKE :name';
-            $params['name'] = '%'.$name.'%';
+            $nameCond = $this->buildUnaccentSearchCondition('d.name', $name, 'bgaName', $params);
+            if ('' !== $nameCond) {
+                $conditions[] = $nameCond;
+            }
         }
 
         if ('' !== $hero) {

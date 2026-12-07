@@ -386,4 +386,27 @@ class PublicDeckControllerTest extends WebTestCase
 
         self::assertContains($lyDeck['id'], array_column($data['member'], 'id'));
     }
+
+    public function testNameAndCardNameFiltersAreCaseAndAccentInsensitive(): void
+    {
+        $axRef = 'ALT_CORE_B_AX_304_C';
+        $this->mockHeroCard($axRef, 'Élémentaire de Kélon');
+        $deck = $this->createDeck('accent-ax-304', [
+            'name' => 'Cœur de la Forêt — Martengale',
+            'isPublic' => true,
+            'deckCards' => [['cardReference' => $axRef, 'quantity' => 1]],
+        ]);
+
+        foreach (['mar', 'COEUR FORET', 'coeur'] as $q) {
+            $this->client->request('GET', '/api/decks/public?name='.rawurlencode($q));
+            self::assertResponseIsSuccessful();
+            $data = json_decode($this->client->getResponse()->getContent(), true);
+            self::assertContains($deck['id'], array_column($data['member'], 'id'), "Failed matching name={$q}");
+        }
+
+        $this->client->request('GET', '/api/decks/public?cardName='.rawurlencode('elementaire kelon'));
+        self::assertResponseIsSuccessful();
+        $byCard = json_decode($this->client->getResponse()->getContent(), true);
+        self::assertContains($deck['id'], array_column($byCard['member'], 'id'));
+    }
 }
