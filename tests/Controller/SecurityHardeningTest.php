@@ -9,6 +9,7 @@ use App\Controller\DevAuthController;
 use App\Controller\DevDebugController;
 use App\Entity\Deck;
 use App\Entity\User;
+use App\Enum\DeckFormat;
 use App\EventSubscriber\AdminSessionGuard;
 use App\Repository\DeckRepository;
 use App\Repository\UserRepository;
@@ -20,10 +21,12 @@ use Firebase\JWT\JWT;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Bundle\SecurityBundle\Security;
+use Symfony\Component\BrowserKit\Cookie;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Session\Session;
+use Symfony\Component\HttpFoundation\Session\SessionFactoryInterface;
 use Symfony\Component\HttpFoundation\Session\Storage\MockArraySessionStorage;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -197,11 +200,17 @@ class SecurityHardeningTest extends WebTestCase
         $this->client->request('GET', '/api/me', [], [], $this->authHeaders($voter, 'openid'));
         $this->assertResponseIsSuccessful();
 
-        // Upvoting public non-draft works with openid scope only; public draft returns 404
+        // Upvoting requires write-deck scope; openid-only and read-decks-only are rejected (403)
         $this->client->request('POST', '/api/decks/'.$publicDeck['id'].'/upvote', [], [], $this->authHeaders($voter, 'openid'));
+        $this->assertResponseStatusCodeSame(403);
+
+        $this->client->request('POST', '/api/decks/'.$publicDeck['id'].'/upvote', [], [], $this->authHeaders($voter, 'openid read-decks'));
+        $this->assertResponseStatusCodeSame(403);
+
+        $this->client->request('POST', '/api/decks/'.$publicDeck['id'].'/upvote', [], [], $this->authHeaders($voter, 'openid write-deck'));
         $this->assertResponseIsSuccessful();
 
-        $this->client->request('POST', '/api/decks/'.$draftDeck['id'].'/upvote', [], [], $this->authHeaders($voter, 'openid'));
+        $this->client->request('POST', '/api/decks/'.$draftDeck['id'].'/upvote', [], [], $this->authHeaders($voter, 'openid write-deck'));
         $this->assertResponseStatusCodeSame(404);
 
         // /api/admin/stats works for admin with openid profile email (no deck scopes)
@@ -469,5 +478,130 @@ class SecurityHardeningTest extends WebTestCase
 
         $this->client->request('GET', '/api/formats?hiddenFormats[]=true');
         $this->assertResponseStatusCodeSame(400);
+    }
+
+    public function testAdminLoginRespectsTrustedProxyHeadersAndIgnoresUntrustedProxy(): void
+    {
+        // Private proxy IP (e.g. Traefik in Docker) -> X-Forwarded-Proto/Host honored
+        $this->client->request('GET', '/admin/login', [], [], [
+            'REMOTE_ADDR' => '172.18.0.2',
+            'HTTP_X_FORWARDED_PROTO' => 'https',
+            'HTTP_X_FORWARDED_HOST' => 'decks.altered.local.gd',
+            'HTTP_X_FORWARDED_PORT' => '443',
+        ]);
+        $this->assertResponseRedirects();
+
+        $location = (string) $this->client->getResponse()->headers->get('Location');
+        parse_str((string) parse_url($location, \PHP_URL_QUERY), $query);
+        self::assertSame('https://decks.altered.local.gd/admin/callback', $query['redirect_uri'] ?? null);
+
+        // Public untrusted IP -> forwarded headers ignored
+        $this->client->request('GET', '/admin/login', [], [], [
+            'REMOTE_ADDR' => '203.0.113.10',
+            'HTTP_X_FORWARDED_PROTO' => 'https',
+            'HTTP_X_FORWARDED_HOST' => 'evil.example',
+        ]);
+        $this->assertResponseRedirects();
+
+        $untrustedLocation = (string) $this->client->getResponse()->headers->get('Location');
+        parse_str((string) parse_url($untrustedLocation, \PHP_URL_QUERY), $untrustedQuery);
+        self::assertSame('http://localhost/admin/callback', $untrustedQuery['redirect_uri'] ?? null);
+    }
+
+    public function testDeckCardReferenceLengthTrailingNewlineAndDeckCardsCountCapRejectedWith422(): void
+    {
+        $sub = 'sec-cardref-'.__FUNCTION__;
+
+        // >100-char cardReference -> 422 (not Postgres VARCHAR(100) 500)
+        $tooLongRef = 'ALT_CORE_B_AX_'.str_repeat('0', 100).'_C';
+        $this->client->request('POST', '/api/decks', [], [], $this->authHeaders($sub), (string) json_encode([
+            'name' => 'Too Long Ref',
+            'isDraft' => true,
+            'deckCards' => [['cardReference' => $tooLongRef, 'quantity' => 1]],
+        ]));
+        $this->assertResponseStatusCodeSame(422);
+
+        // Trailing newline in cardReference -> 422 (/D regex flag)
+        $this->client->request('POST', '/api/decks', [], [], $this->authHeaders($sub), (string) json_encode([
+            'name' => 'Trailing Newline Ref',
+            'isDraft' => true,
+            'deckCards' => [['cardReference' => "ALT_CORE_B_AX_04_C\n", 'quantity' => 1]],
+        ]));
+        $this->assertResponseStatusCodeSame(422);
+
+        // >250 deckCards -> 422 (Assert\Count max=250)
+        $tooManyCards = [];
+        for ($i = 1; $i <= 251; ++$i) {
+            $tooManyCards[] = ['cardReference' => sprintf('ALT_CORE_B_AX_%d_C', $i), 'quantity' => 1];
+        }
+        $this->client->request('POST', '/api/decks', [], [], $this->authHeaders($sub), (string) json_encode([
+            'name' => 'Too Many Cards',
+            'isDraft' => true,
+            'deckCards' => $tooManyCards,
+        ]));
+        $this->assertResponseStatusCodeSame(422);
+    }
+
+    public function testAdminBgaIndexListsAllLegalDecksAndShowRendersEnumFormat(): void
+    {
+        $em = static::getContainer()->get(EntityManagerInterface::class);
+
+        $admin = (new User())->setKeycloakId('sec-bga-admin-'.__FUNCTION__)->setIsAdmin(true);
+        $player = (new User())->setKeycloakId('sec-bga-player-'.__FUNCTION__)->setIsAdmin(false);
+        $em->persist($admin);
+        $em->persist($player);
+
+        $standardDeck = (new Deck())
+            ->setName('Admin BGA Standard Deck')
+            ->setFormat(DeckFormat::Standard)
+            ->setLegal(true)
+            ->setUser($player)
+            ->setStats([
+                'totalCards' => 39,
+                'hero' => ['reference' => 'ALT_CORE_B_AX_01_C', 'name' => 'Sierra', 'imagePath' => null],
+                'byRarity' => ['C' => 39, 'R' => 0, 'U' => 0, 'E' => 0],
+            ]);
+        $noFormatDeck = (new Deck())
+            ->setName('Admin BGA Null Format Deck')
+            ->setFormat(null)
+            ->setLegal(false)
+            ->setUser($player);
+
+        $em->persist($standardDeck);
+        $em->persist($noFormatDeck);
+        $em->flush();
+
+        // Fail-closed safety preserved for non-admin repository API calls with null user
+        /** @var DeckRepository $deckRepo */
+        $deckRepo = static::getContainer()->get(DeckRepository::class);
+        self::assertSame([], $deckRepo->findBgaDecks(null, 1, 20, '', ['AX', 'BR', 'MU', 'LY', 'OR', 'YZ'], '', '', ['standard']));
+        self::assertSame(0, $deckRepo->countBgaDecks(null, '', ['AX', 'BR', 'MU', 'LY', 'OR', 'YZ'], '', '', ['standard']));
+
+        // Authenticate admin session
+        /** @var SessionFactoryInterface $sessionFactory */
+        $sessionFactory = static::getContainer()->get('session.factory');
+        $session = $sessionFactory->createSession();
+        $session->set('admin_user_id', $admin->getId()->toRfc4122());
+        $session->save();
+        $this->client->getCookieJar()->set(new Cookie($session->getName(), $session->getId()));
+
+        // /admin/bga lists the legal standard deck owned by another user
+        $this->client->request('GET', '/admin/bga');
+        $this->assertResponseIsSuccessful();
+        $indexContent = (string) $this->client->getResponse()->getContent();
+        self::assertStringContainsString('Admin BGA Standard Deck', $indexContent);
+        self::assertStringNotContainsString('Aucun deck.', $indexContent);
+
+        // /admin/bga/{id} renders 200 with DeckFormat backed enum value
+        $this->client->request('GET', '/admin/bga/'.$standardDeck->getId()->toRfc4122());
+        $this->assertResponseIsSuccessful();
+        $showContent = (string) $this->client->getResponse()->getContent();
+        self::assertStringContainsString('Admin BGA Standard Deck', $showContent);
+        self::assertStringContainsString('<dd>standard</dd>', $showContent);
+
+        // /admin/bga/{id} renders 200 with em-dash fallback when format is null
+        $this->client->request('GET', '/admin/bga/'.$noFormatDeck->getId()->toRfc4122());
+        $this->assertResponseIsSuccessful();
+        self::assertStringContainsString('<dd>—</dd>', (string) $this->client->getResponse()->getContent());
     }
 }

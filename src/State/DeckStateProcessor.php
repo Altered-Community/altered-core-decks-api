@@ -4,6 +4,7 @@ namespace App\State;
 
 use ApiPlatform\Metadata\Operation;
 use ApiPlatform\State\ProcessorInterface;
+use ApiPlatform\Validator\Exception\ValidationException;
 use App\Client\CardDataProviderFactory;
 use App\Entity\Deck;
 use App\Entity\DeckCard;
@@ -11,11 +12,14 @@ use App\Entity\User;
 use App\Enum\DeckFormat;
 use App\Repository\FrontierPoolRepository;
 use App\Service\DeckLegalityChecker;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
+use Symfony\Component\Validator\ConstraintViolation;
+use Symfony\Component\Validator\ConstraintViolationList;
 
 class DeckStateProcessor implements ProcessorInterface
 {
@@ -76,7 +80,26 @@ class DeckStateProcessor implements ProcessorInterface
         $data->setStats($this->computeStats($data, $cardsData ?? []));
 
         $this->em->persist($data);
-        $this->em->flush();
+        try {
+            $this->em->flush();
+        } catch (UniqueConstraintViolationException $e) {
+            if (str_contains($e->getMessage(), 'uniq_deck_card')) {
+                throw new UnprocessableEntityHttpException('Duplicate cardReference in deckCards.', $e);
+            }
+
+            $violations = new ConstraintViolationList([
+                new ConstraintViolation(
+                    'This deck already exists.',
+                    'This deck already exists.',
+                    [],
+                    $data,
+                    'alteredId',
+                    $data->getAlteredId(),
+                ),
+            ]);
+
+            throw new ValidationException($violations, 0, $e);
+        }
 
         return $data;
     }

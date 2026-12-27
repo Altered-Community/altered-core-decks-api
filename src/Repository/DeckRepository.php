@@ -271,13 +271,44 @@ class DeckRepository extends ServiceEntityRepository
 
     public function findBgaDecks(?User $user, int $page, int $itemsPerPage, string $name, array $factions, string $hero, string $format, array $validFormats = []): array
     {
+        return $this->queryBgaDecks($user, $page, $itemsPerPage, $name, $factions, $hero, $format, $validFormats, allowAllUsers: false);
+    }
+
+    public function countBgaDecks(?User $user, string $name, array $factions, string $hero, string $format, array $validFormats = []): int
+    {
+        return $this->queryCountBgaDecks($user, $name, $factions, $hero, $format, $validFormats, allowAllUsers: false);
+    }
+
+    /**
+     * Admin-only listing of BGA-eligible decks across all users.
+     *
+     * @return Deck[]
+     */
+    public function findAllBgaDecks(int $page, int $itemsPerPage, string $name, array $factions, string $hero, string $format, array $validFormats = []): array
+    {
+        return $this->queryBgaDecks(null, $page, $itemsPerPage, $name, $factions, $hero, $format, $validFormats, allowAllUsers: true);
+    }
+
+    /**
+     * Admin-only count of BGA-eligible decks across all users.
+     */
+    public function countAllBgaDecks(string $name, array $factions, string $hero, string $format, array $validFormats = []): int
+    {
+        return $this->queryCountBgaDecks(null, $name, $factions, $hero, $format, $validFormats, allowAllUsers: true);
+    }
+
+    /**
+     * @return Deck[]
+     */
+    private function queryBgaDecks(?User $user, int $page, int $itemsPerPage, string $name, array $factions, string $hero, string $format, array $validFormats, bool $allowAllUsers): array
+    {
         $page = max(1, $page);
         $itemsPerPage = max(1, $itemsPerPage);
         if ($page - 1 > intdiv(\PHP_INT_MAX, $itemsPerPage)) {
             return [];
         }
 
-        [$conditions, $params] = $this->buildBgaConditions($user, $name, $factions, $hero, $format, $validFormats);
+        [$conditions, $params] = $this->buildBgaConditions($user, $name, $factions, $hero, $format, $validFormats, $allowAllUsers);
         $where = 'WHERE '.implode(' AND ', $conditions);
 
         $params['limit'] = $itemsPerPage;
@@ -289,9 +320,9 @@ class DeckRepository extends ServiceEntityRepository
         );
     }
 
-    public function countBgaDecks(?User $user, string $name, array $factions, string $hero, string $format, array $validFormats = []): int
+    private function queryCountBgaDecks(?User $user, string $name, array $factions, string $hero, string $format, array $validFormats, bool $allowAllUsers): int
     {
-        [$conditions, $params] = $this->buildBgaConditions($user, $name, $factions, $hero, $format, $validFormats);
+        [$conditions, $params] = $this->buildBgaConditions($user, $name, $factions, $hero, $format, $validFormats, $allowAllUsers);
         $where = 'WHERE '.implode(' AND ', $conditions);
 
         return (int) $this->getEntityManager()->getConnection()->fetchOne(
@@ -300,14 +331,19 @@ class DeckRepository extends ServiceEntityRepository
         );
     }
 
-    private function buildBgaConditions(?User $user, string $name, array $factions, string $hero, string $format, array $validFormats = []): array
+    private function buildBgaConditions(?User $user, string $name, array $factions, string $hero, string $format, array $validFormats = [], bool $allowAllUsers = false): array
     {
-        if (null === $user) {
+        if (null === $user && !$allowAllUsers) {
             return [['1 = 0'], []];
         }
 
-        $conditions = ['d.legal = true', 'd.user_id = :userId'];
-        $params = ['userId' => (string) $user->getId()];
+        $conditions = ['d.legal = true'];
+        $params = [];
+
+        if (null !== $user) {
+            $conditions[] = 'd.user_id = :userId';
+            $params['userId'] = (string) $user->getId();
+        }
 
         if ('' !== $name) {
             $conditions[] = 'd.name ILIKE :name';

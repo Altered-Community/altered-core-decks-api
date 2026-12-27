@@ -114,6 +114,7 @@ class Deck
 
     /** @var Collection<int, DeckCard> */
     #[ORM\OneToMany(targetEntity: DeckCard::class, mappedBy: 'deck', cascade: ['persist', 'remove'], orphanRemoval: true)]
+    #[Assert\Count(max: 250)]
     #[Assert\Valid]
     #[Groups(['deck:read:detail', 'deck:write'])]
     private Collection $deckCards;

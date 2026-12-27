@@ -303,6 +303,21 @@ class BgaDeckControllerTest extends WebTestCase
         $this->assertResponseStatusCodeSame(404);
     }
 
+    public function testCardReturns404WhenCoreReturns404Or500(): void
+    {
+        $this->alteredCoreMock->setResponseFactory(
+            new MockResponse('Not Found', ['http_code' => 404])
+        );
+        $this->client->request('GET', '/api/bga/cards/INVALID_CARD_404');
+        $this->assertResponseStatusCodeSame(404);
+
+        $this->alteredCoreMock->setResponseFactory(
+            new MockResponse('<html>Internal Server Error</html>', ['http_code' => 500])
+        );
+        $this->client->request('GET', '/api/bga/cards/INVALID_CARD_999');
+        $this->assertResponseStatusCodeSame(404);
+    }
+
     public function testCardResponseHasRequiredKeys(): void
     {
         $ref = 'ALT_CORE_B_AX_2_C';

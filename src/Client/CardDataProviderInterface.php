@@ -19,9 +19,9 @@ interface CardDataProviderInterface
     public function getCardsByReferences(array $references, string $locale = 'fr'): array;
 
     /**
-     * Fetch card data for a single reference.
+     * Fetch card data for a single reference, or null if not found.
      *
-     * @return array<string, mixed>
+     * @return array<string, mixed>|null
      */
-    public function getCardByReferences(string $reference, string $locale = 'en'): array;
+    public function getCardByReferences(string $reference, string $locale = 'en'): ?array;
 }

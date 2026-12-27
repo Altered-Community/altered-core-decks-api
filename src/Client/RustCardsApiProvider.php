@@ -4,6 +4,8 @@ namespace App\Client;
 
 use Symfony\Contracts\Cache\CacheInterface;
 use Symfony\Contracts\Cache\ItemInterface;
+use Symfony\Contracts\HttpClient\Exception\DecodingExceptionInterface;
+use Symfony\Contracts\HttpClient\Exception\HttpExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 /**
@@ -50,7 +52,7 @@ class RustCardsApiProvider implements CardDataProviderInterface
         return $result;
     }
 
-    public function getCardByReferences(string $reference, string $locale = 'en'): array
+    public function getCardByReferences(string $reference, string $locale = 'en'): ?array
     {
         $cacheKey = 'rust_card_'.md5($reference.'_'.$locale);
         $cached = $this->cache->get($cacheKey, function (ItemInterface $item) {
@@ -63,8 +65,23 @@ class RustCardsApiProvider implements CardDataProviderInterface
             return $cached;
         }
 
-        $response = $this->httpClient->request('GET', $this->rustCardsApiUrl.'/api/v2/card/'.$reference);
-        $card = $this->normalize($response->toArray());
+        try {
+            $response = $this->httpClient->request('GET', $this->rustCardsApiUrl.'/api/v2/card/'.rawurlencode($reference));
+
+            if (200 !== $response->getStatusCode()) {
+                return null;
+            }
+
+            $raw = $response->toArray();
+        } catch (HttpExceptionInterface|DecodingExceptionInterface) {
+            return null;
+        }
+
+        if ([] === $raw) {
+            return null;
+        }
+
+        $card = $this->normalize($raw);
 
         $this->cache->delete($cacheKey);
         $this->cache->get($cacheKey, function (ItemInterface $item) use ($card) {

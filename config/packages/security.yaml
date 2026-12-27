@@ -23,6 +23,7 @@ security:
         - { path: ^/api/decks/public, roles: PUBLIC_ACCESS }
         - { path: '^/api/decks/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.[^/]+)?$', roles: PUBLIC_ACCESS, methods: [GET] }
         - { path: '^/api/decks/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.[^/]+)?$', roles: ROLE_SCOPE_WRITE_DECK, methods: [PATCH, PUT, DELETE] }
+        - { path: '^/api/decks/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/upvote$', roles: ROLE_SCOPE_WRITE_DECK, methods: [POST] }
         - { path: '^/api/decks(\.[^/]+)?$', roles: ROLE_SCOPE_READ_DECKS, methods: [GET] }
         - { path: '^/api/decks(\.[^/]+)?$', roles: ROLE_SCOPE_WRITE_DECK, methods: [POST] }
         - { path: '^/api/bga/decks$', roles: ROLE_SCOPE_READ_DECKS, methods: [GET] }

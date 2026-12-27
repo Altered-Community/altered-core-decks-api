@@ -54,4 +54,19 @@ class AlteredCoreClientTest extends TestCase
         $client->getCardsByReferences(['REF_1']);
         self::assertSame(2, $calls);
     }
+
+    public function testGetCardByReferencesReturnsNullOn404And500AndEmptyJson(): void
+    {
+        $http404 = new MockHttpClient(new MockResponse('Not Found', ['http_code' => 404]));
+        $client404 = new AlteredCoreClient($http404, new TagAwareAdapter(new ArrayAdapter()), 'http://core');
+        self::assertNull($client404->getCardByReferences('INVALID_CARD_404'));
+
+        $http500 = new MockHttpClient(new MockResponse('<html>Internal Server Error</html>', ['http_code' => 500]));
+        $client500 = new AlteredCoreClient($http500, new TagAwareAdapter(new ArrayAdapter()), 'http://core');
+        self::assertNull($client500->getCardByReferences('INVALID_CARD_999'));
+
+        $httpEmpty = new MockHttpClient(new MockResponse('{}', ['http_code' => 200, 'response_headers' => ['Content-Type: application/json']]));
+        $clientEmpty = new AlteredCoreClient($httpEmpty, new TagAwareAdapter(new ArrayAdapter()), 'http://core');
+        self::assertNull($clientEmpty->getCardByReferences('EMPTY_CARD'));
+    }
 }
