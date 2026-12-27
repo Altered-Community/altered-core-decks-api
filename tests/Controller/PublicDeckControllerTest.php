@@ -30,6 +30,7 @@ class PublicDeckControllerTest extends WebTestCase
             'sub' => $sub,
             'preferred_username' => 'testuser',
             'email' => 'test@example.com',
+            'scope' => 'openid read-decks write-deck',
             'iss' => 'dev',
             'iat' => time(),
             'exp' => time() + 3600,

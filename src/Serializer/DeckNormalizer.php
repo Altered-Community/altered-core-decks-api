@@ -40,7 +40,8 @@ class DeckNormalizer implements NormalizerInterface, NormalizerAwareInterface
         $data = $this->normalizer->normalize($object, $format, $context);
 
         $request = $this->requestStack->getCurrentRequest();
-        $locale = $request?->query->get('locale', 'fr') ?? 'fr';
+        $rawLocale = $request?->query->all()['locale'] ?? null;
+        $locale = is_string($rawLocale) && '' !== $rawLocale ? $rawLocale : 'fr';
         $view = $context['view'] ?? null;
 
         if (isset($data['stats']['hero'])) {

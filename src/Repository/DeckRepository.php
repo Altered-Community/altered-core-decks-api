@@ -154,6 +154,12 @@ class DeckRepository extends ServiceEntityRepository
 
     public function findPublic(int $page, int $itemsPerPage, ?string $hero = null, ?string $cardName = null, string $orderBy = 'created_at', ?string $faction = null, ?string $name = null, ?string $format = null, ?string $cardRef = null, string $orderDir = 'DESC'): array
     {
+        $page = max(1, $page);
+        $itemsPerPage = max(1, $itemsPerPage);
+        if ($page - 1 > intdiv(\PHP_INT_MAX, $itemsPerPage)) {
+            return [];
+        }
+
         [$where, $params] = $this->buildPublicFilters($hero, $cardName, $faction, $name, $format, $cardRef);
 
         $allowedOrderBy = ['created_at', 'updated_at', 'name', 'upvote_count', 'view_count'];
@@ -265,6 +271,12 @@ class DeckRepository extends ServiceEntityRepository
 
     public function findBgaDecks(?User $user, int $page, int $itemsPerPage, string $name, array $factions, string $hero, string $format, array $validFormats = []): array
     {
+        $page = max(1, $page);
+        $itemsPerPage = max(1, $itemsPerPage);
+        if ($page - 1 > intdiv(\PHP_INT_MAX, $itemsPerPage)) {
+            return [];
+        }
+
         [$conditions, $params] = $this->buildBgaConditions($user, $name, $factions, $hero, $format, $validFormats);
         $where = 'WHERE '.implode(' AND ', $conditions);
 
@@ -320,9 +332,13 @@ class DeckRepository extends ServiceEntityRepository
             $conditions[] = 'd.format IN ('.implode(', ', $inList).')';
         }
 
-        if (!empty($factions)) {
+        $cleanFactions = array_values(array_filter(
+            $factions,
+            static fn (mixed $faction): bool => is_string($faction) && '' !== $faction,
+        ));
+        if (!empty($cleanFactions)) {
             $inList = [];
-            foreach ($factions as $i => $faction) {
+            foreach ($cleanFactions as $i => $faction) {
                 $key = 'faction'.$i;
                 $inList[] = ':'.$key;
                 $params[$key] = $faction;

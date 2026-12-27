@@ -24,22 +24,23 @@ class BgaDeckControllerTest extends WebTestCase
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private function makeToken(string $sub): string
+    private function makeToken(string $sub, string $scope = 'openid read-decks write-deck'): string
     {
         return JWT::encode([
             'sub' => $sub,
             'preferred_username' => 'bgauser',
             'email' => 'bga@test.com',
+            'scope' => $scope,
             'iss' => 'dev',
             'iat' => time(),
             'exp' => time() + 3600,
         ], '$ecretf0rt3st_extended_for_hs256_tests', 'HS256');
     }
 
-    private function authHeaders(string $sub): array
+    private function authHeaders(string $sub, string $scope = 'openid read-decks write-deck'): array
     {
         return [
-            'HTTP_AUTHORIZATION' => 'Bearer '.$this->makeToken($sub),
+            'HTTP_AUTHORIZATION' => 'Bearer '.$this->makeToken($sub, $scope),
             'CONTENT_TYPE' => 'application/json',
         ];
     }
@@ -180,26 +181,113 @@ class BgaDeckControllerTest extends WebTestCase
         $this->assertResponseStatusCodeSame(404);
     }
 
-    public function testItemReturns200ForExistingDeck(): void
+    public function testItemReturns200ForPublicNonDraftDeckWithoutAuth(): void
     {
         $sub = 'bga-'.__FUNCTION__;
-        $deck = $this->createDeck($sub, ['name' => 'Simple BGA Deck', 'isDraft' => true]);
+        $deck = $this->createDeck($sub, ['name' => 'Public BGA Deck', 'isPublic' => true, 'isDraft' => false]);
 
         $this->client->request('GET', '/api/bga/decks/'.$deck['id']);
 
         $this->assertResponseIsSuccessful();
     }
 
-    public function testItemResponseHasIdAndName(): void
+    public function testItemReturns401ForPrivateDeckWithoutAuth(): void
     {
         $sub = 'bga-'.__FUNCTION__;
-        $deck = $this->createDeck($sub, ['name' => 'Named Deck', 'isDraft' => true]);
+        $deck = $this->createDeck($sub, ['name' => 'Private BGA Deck', 'isPublic' => false, 'isDraft' => false]);
 
         $this->client->request('GET', '/api/bga/decks/'.$deck['id']);
+
+        $this->assertResponseStatusCodeSame(401);
+    }
+
+    public function testItemReturns401ForPublicDraftDeckWithoutAuth(): void
+    {
+        $sub = 'bga-'.__FUNCTION__;
+        $deck = $this->createDeck($sub, ['name' => 'Draft BGA Deck', 'isPublic' => true, 'isDraft' => true]);
+
+        $this->client->request('GET', '/api/bga/decks/'.$deck['id']);
+
+        $this->assertResponseStatusCodeSame(401);
+    }
+
+    public function testItemReturns403ForPrivateDeckByOtherUser(): void
+    {
+        $owner = 'bga-owner-'.__FUNCTION__;
+        $other = 'bga-other-'.__FUNCTION__;
+        $deck = $this->createDeck($owner, ['name' => 'Private BGA Deck', 'isPublic' => false, 'isDraft' => false]);
+
+        $this->client->request('GET', '/api/bga/decks/'.$deck['id'], [], [], $this->authHeaders($other));
+
+        $this->assertResponseStatusCodeSame(403);
+    }
+
+    public function testItemReturns403ForPrivateDeckWhenOwnerLacksReadDecksScope(): void
+    {
+        $owner = 'bga-owner-'.__FUNCTION__;
+        $deck = $this->createDeck($owner, ['name' => 'Private BGA Deck', 'isPublic' => false, 'isDraft' => false]);
+
+        $this->client->request('GET', '/api/bga/decks/'.$deck['id'], [], [], $this->authHeaders($owner, 'openid'));
+
+        $this->assertResponseStatusCodeSame(403);
+    }
+
+    public function testItemReturns200ForPrivateDeckByOwnerWithReadDecksScope(): void
+    {
+        $sub = 'bga-'.__FUNCTION__;
+        $deck = $this->createDeck($sub, ['name' => 'Named Deck', 'isPublic' => false, 'isDraft' => true]);
+
+        $this->client->request('GET', '/api/bga/decks/'.$deck['id'], [], [], $this->authHeaders($sub, 'openid read-decks'));
+        $this->assertResponseIsSuccessful();
         $data = json_decode($this->client->getResponse()->getContent(), true);
 
         self::assertSame('Named Deck', $data['name']);
         self::assertSame($deck['id'], $data['id']);
+    }
+
+    public function testItemReturns200ForPrivateDeckWithValidBgaApiKey(): void
+    {
+        $sub = 'bga-'.__FUNCTION__;
+        $deck = $this->createDeck($sub, ['name' => 'BGA Service Deck', 'isPublic' => false, 'isDraft' => false]);
+
+        $this->client->request('GET', '/api/bga/decks/'.$deck['id'], [], [], [
+            'HTTP_X_API_KEY' => 'test-bga-api-key',
+        ]);
+
+        $this->assertResponseIsSuccessful();
+        $data = json_decode($this->client->getResponse()->getContent(), true);
+        self::assertSame('BGA Service Deck', $data['name']);
+    }
+
+    public function testItemReturns401ForPrivateDeckWithWrongBgaApiKey(): void
+    {
+        $sub = 'bga-'.__FUNCTION__;
+        $deck = $this->createDeck($sub, ['name' => 'BGA Secret Deck', 'isPublic' => false, 'isDraft' => false]);
+
+        $this->client->request('GET', '/api/bga/decks/'.$deck['id'], [], [], [
+            'HTTP_X_API_KEY' => 'wrong-key',
+        ]);
+
+        $this->assertResponseStatusCodeSame(401);
+    }
+
+    public function testCollectionReturns403WithoutReadDecksScope(): void
+    {
+        $sub = 'bga-'.__FUNCTION__;
+        $this->client->request('GET', '/api/bga/decks', [], [], $this->authHeaders($sub, 'openid'));
+
+        $this->assertResponseStatusCodeSame(403);
+    }
+
+    public function testCollectionHandlesNestedFactionArrayAndLargePageWithout500(): void
+    {
+        $sub = 'bga-'.__FUNCTION__;
+
+        $this->client->request('GET', '/api/bga/decks?faction_reference[0][0]=AX&page=999999999999999999', [], [], $this->authHeaders($sub));
+
+        $this->assertResponseIsSuccessful();
+        $data = json_decode($this->client->getResponse()->getContent(), true);
+        self::assertSame([], $data['hydra:member']);
     }
 
     // ── Card ──────────────────────────────────────────────────────────────────

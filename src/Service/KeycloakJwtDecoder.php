@@ -18,27 +18,64 @@ final readonly class KeycloakJwtDecoder
         private string $keycloakRealm,
         private string $appSecret,
         private bool $devAuthEnabled,
+        private string $appEnv = 'prod',
     ) {
     }
 
     public function decode(string $token): object
     {
-        if ($this->devAuthEnabled) {
+        if ($this->isDevAuthAllowed()) {
             $parts = explode('.', $token);
-            $payload = json_decode(base64_decode(strtr($parts[1] ?? '', '-_', '+/')), true);
-            if (($payload['iss'] ?? null) === 'dev') {
-                return JWT::decode($token, new Key($this->appSecret, 'HS256'));
+            if (3 === count($parts)) {
+                $payload = json_decode(base64_decode(strtr($parts[1], '-_', '+/')), true);
+                if (is_array($payload) && ($payload['iss'] ?? null) === 'dev') {
+                    $decoded = JWT::decode($token, new Key($this->appSecret, 'HS256'));
+                    if (($decoded->iss ?? null) !== 'dev') {
+                        throw new \UnexpectedValueException('Invalid token issuer.');
+                    }
+
+                    return $decoded;
+                }
             }
         }
 
-        return JWT::decode($token, JWK::parseKeySet($this->getJwks()));
+        $decoded = JWT::decode($token, JWK::parseKeySet($this->getJwks()));
+
+        $issuer = $decoded->iss ?? null;
+        if (!is_string($issuer) || $issuer !== $this->expectedIssuer()) {
+            throw new \UnexpectedValueException('Invalid token issuer.');
+        }
+
+        return $decoded;
+    }
+
+    private function isDevAuthAllowed(): bool
+    {
+        return $this->devAuthEnabled
+            && in_array($this->appEnv, ['dev', 'test'], true)
+            && '' !== $this->appSecret;
+    }
+
+    private function expectedIssuer(): string
+    {
+        $baseUrl = rtrim(trim($this->keycloakBaseUrl), '/');
+        $realm = trim($this->keycloakRealm, '/ ');
+        if ('' === $baseUrl || '' === $realm) {
+            throw new \UnexpectedValueException('Keycloak issuer is not configured.');
+        }
+
+        return sprintf('%s/realms/%s', $baseUrl, $realm);
     }
 
     private function getJwks(): array
     {
         return $this->cache->get('keycloak_jwks', function (ItemInterface $item) {
             $item->expiresAfter(3600);
-            $url = sprintf('%s/realms/%s/protocol/openid-connect/certs', $this->keycloakBaseUrl, $this->keycloakRealm);
+            $url = sprintf(
+                '%s/realms/%s/protocol/openid-connect/certs',
+                rtrim(trim($this->keycloakBaseUrl), '/'),
+                trim($this->keycloakRealm, '/ '),
+            );
 
             return $this->httpClient->request('GET', $url)->toArray();
         });

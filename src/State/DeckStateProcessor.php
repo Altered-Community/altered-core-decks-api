@@ -42,6 +42,7 @@ class DeckStateProcessor implements ProcessorInterface
             }
             $user = $this->em->getReference(User::class, $currentUser->getId());
             $data->setUser($user);
+            $this->assertNoDuplicateCardReferences($data);
         } else {
             $data->setUpdatedAt(new \DateTimeImmutable());
             $this->assertSealedFormatIsImmutable($data);
@@ -97,7 +98,8 @@ class DeckStateProcessor implements ProcessorInterface
             return [];
         }
 
-        $locale = $this->requestStack->getCurrentRequest()?->query->get('locale', 'fr') ?? 'fr';
+        $rawLocale = $this->requestStack->getCurrentRequest()?->query->all()['locale'] ?? null;
+        $locale = is_string($rawLocale) && '' !== $rawLocale ? $rawLocale : 'fr';
 
         try {
             return $this->cardDataProviderFactory->getProvider()->getCardsByReferences($references, $locale);
@@ -189,6 +191,18 @@ class DeckStateProcessor implements ProcessorInterface
      * altered-draft's own sync flow), so a later switch would masquerade as one without
      * ever having gone through pool binding.
      */
+    private function assertNoDuplicateCardReferences(Deck $deck): void
+    {
+        $seen = [];
+        foreach ($deck->getDeckCards() as $card) {
+            $ref = $card->getCardReference();
+            if (isset($seen[$ref])) {
+                throw new UnprocessableEntityHttpException(sprintf('Duplicate cardReference "%s" in deckCards.', $ref));
+            }
+            $seen[$ref] = true;
+        }
+    }
+
     private function assertSealedFormatIsImmutable(Deck $deck): void
     {
         $originalFormat = $this->em->getUnitOfWork()->getOriginalEntityData($deck)['format'] ?? null;

@@ -1,4 +1,5 @@
 parameters:
+    default_empty_string: ''
     keycloak_base_url: '%env(KEYCLOAK_BASE_URL)%'
     keycloak_realm: '%env(KEYCLOAK_REALM)%'
     keycloak_client_id: '%env(KEYCLOAK_CLIENT_ID)%'
@@ -22,6 +23,7 @@ services:
             $keycloakRealm: '%keycloak_realm%'
             $appSecret: '%env(APP_SECRET)%'
             $devAuthEnabled: '%env(bool:DEV_AUTH_ENABLED)%'
+            $appEnv: '%kernel.environment%'
 
     App\Security\KeycloakAuthenticator:
         arguments:
@@ -31,19 +33,29 @@ services:
         arguments:
             $auditLogger: '@monolog.logger.audit'
 
+    App\EventSubscriber\AdminSessionGuard:
+        arguments:
+            $appEnv: '%kernel.environment%'
+
     App\EventSubscriber\FixtureProductionGuard:
         arguments:
             $env: '%kernel.environment%'
+
+    App\Controller\BgaDeckController:
+        arguments:
+            $bgaApiKey: '%env(default:default_empty_string:BGA_API_KEY)%'
 
     App\Controller\DevAuthController:
         arguments:
             $appSecret: '%env(APP_SECRET)%'
             $devAuthEnabled: '%env(bool:DEV_AUTH_ENABLED)%'
+            $appEnv: '%kernel.environment%'
 
     App\Controller\DevDebugController:
         arguments:
             $kernelDebug: '%kernel.debug%'
             $devAuthEnabled: '%env(bool:DEV_AUTH_ENABLED)%'
+            $appEnv: '%kernel.environment%'
 
     App\Client\AlteredCoreClient:
         arguments:
@@ -84,13 +96,16 @@ when@prod:
                 $keycloakRealm: '%keycloak_realm%'
                 $appSecret: '%env(APP_SECRET)%'
                 $devAuthEnabled: false
+                $appEnv: '%kernel.environment%'
 
         App\Controller\DevAuthController:
             arguments:
                 $appSecret: '%env(APP_SECRET)%'
                 $devAuthEnabled: false
+                $appEnv: '%kernel.environment%'
 
         App\Controller\DevDebugController:
             arguments:
                 $kernelDebug: '%kernel.debug%'
                 $devAuthEnabled: false
+                $appEnv: '%kernel.environment%'

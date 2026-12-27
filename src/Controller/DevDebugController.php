@@ -12,13 +12,14 @@ class DevDebugController extends AbstractController
     public function __construct(
         private readonly bool $kernelDebug,
         private readonly bool $devAuthEnabled,
+        private readonly string $appEnv = 'prod',
     ) {
     }
 
     #[Route('/dev/debug', name: 'dev_debug', methods: ['GET'])]
     public function __invoke(): Response
     {
-        if (!$this->kernelDebug || !$this->devAuthEnabled) {
+        if (!$this->kernelDebug || !$this->devAuthEnabled || !in_array($this->appEnv, ['dev', 'test'], true)) {
             throw new NotFoundHttpException();
         }
 

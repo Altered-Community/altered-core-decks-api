@@ -29,12 +29,13 @@ class DeckTest extends WebTestCase
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private function makeToken(string $sub): string
+    private function makeToken(string $sub, string $scope = 'openid read-decks write-deck'): string
     {
         return JWT::encode([
             'sub' => $sub,
             'preferred_username' => 'testuser',
             'email' => 'test@test.com',
+            'scope' => $scope,
             'iss' => 'dev',
             'iat' => time(),
             'exp' => time() + 3600,

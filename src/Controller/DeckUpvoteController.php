@@ -31,7 +31,7 @@ class DeckUpvoteController extends AbstractController
 
         $deck = $this->deckRepository->find(Uuid::fromString($id));
 
-        if (!$deck || !$deck->getIsPublic()) {
+        if (!$deck || !$deck->getIsPublic() || $deck->getIsDraft()) {
             throw new NotFoundHttpException();
         }
 
