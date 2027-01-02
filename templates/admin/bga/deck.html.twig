@@ -31,7 +31,7 @@
                     <dt class="text-gray-500">ID</dt>
                     <dd class="font-mono text-xs">{{ deck.id }}</dd>
                     <dt class="text-gray-500">Format</dt>
-                    <dd>{{ deck.format }}</dd>
+                    <dd>{{ deck.format ? deck.format.value : '—' }}</dd>
                     <dt class="text-gray-500">Faction</dt>
                     <dd>{{ faction ?? '—' }}</dd>
                     <dt class="text-gray-500">Héros</dt>

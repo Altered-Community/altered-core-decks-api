@@ -3,6 +3,7 @@
 namespace App\Serializer;
 
 use App\Enum\DeckFormat;
+use Symfony\Component\Serializer\Exception\NotNormalizableValueException;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 
 final class DeckFormatDenormalizer implements DenormalizerInterface
@@ -13,7 +14,15 @@ final class DeckFormatDenormalizer implements DenormalizerInterface
             return null;
         }
 
-        return DeckFormat::fromInput((string) $data);
+        if (!is_string($data)) {
+            throw NotNormalizableValueException::createForUnexpectedDataType('Expected a string for DeckFormat.', $data, ['string', 'null'], $context['deserialization_path'] ?? null);
+        }
+
+        try {
+            return DeckFormat::fromInput($data);
+        } catch (\ValueError $e) {
+            throw NotNormalizableValueException::createForUnexpectedDataType($e->getMessage(), $data, ['string', 'null'], $context['deserialization_path'] ?? null, previous: $e);
+        }
     }
 
     public function supportsDenormalization(mixed $data, string $type, ?string $format = null, array $context = []): bool

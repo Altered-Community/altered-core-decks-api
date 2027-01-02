@@ -29,8 +29,8 @@ final class AdminBgaController extends AbstractController
         $items = 20;
 
         $factions = ['AX', 'BR', 'MU', 'LY', 'OR', 'YZ'];
-        $decks = $this->deckRepository->findBgaDecks(null, $page, $items, $name, $factions, '', $format, self::BGA_VALID_FORMATS);
-        $total = $this->deckRepository->countBgaDecks(null, $name, $factions, '', $format, self::BGA_VALID_FORMATS);
+        $decks = $this->deckRepository->findAllBgaDecks($page, $items, $name, $factions, '', $format, self::BGA_VALID_FORMATS);
+        $total = $this->deckRepository->countAllBgaDecks($name, $factions, '', $format, self::BGA_VALID_FORMATS);
         $lastPage = max(1, (int) ceil($total / $items));
 
         $rows = array_map(fn (Deck $deck) => $this->bgaSerializer->adminRow($deck), $decks);

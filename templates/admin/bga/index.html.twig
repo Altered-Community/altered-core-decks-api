@@ -64,7 +64,7 @@
                 {% for row in rows %}
                     <tr class="hover:bg-gray-50">
                         <td class="px-6 py-3 font-medium">{{ row.name }}</td>
-                        <td class="px-6 py-3 text-gray-500">{{ row.format }}</td>
+                        <td class="px-6 py-3 text-gray-500">{{ row.format ?? '—' }}</td>
                         <td class="px-6 py-3 font-mono text-xs">{{ row.heroRef ?? '—' }}</td>
                         <td class="px-6 py-3">{{ row.faction ?? '—' }}</td>
                         <td class="px-6 py-3">{{ row.totalCards ?? '—' }}</td>

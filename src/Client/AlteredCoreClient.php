@@ -4,11 +4,14 @@ namespace App\Client;
 
 use Symfony\Contracts\Cache\ItemInterface;
 use Symfony\Contracts\Cache\TagAwareCacheInterface;
+use Symfony\Contracts\HttpClient\Exception\DecodingExceptionInterface;
+use Symfony\Contracts\HttpClient\Exception\HttpExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 class AlteredCoreClient implements CardDataProviderInterface
 {
     private const string CARD_CACHE_TAG = 'altered_core_card';
+    private const int CARD_BATCH_SIZE = 100;
     private const int CARD_GROUP_PAGE_SIZE = 1000;
 
     public function __construct(
@@ -65,43 +68,45 @@ class AlteredCoreClient implements CardDataProviderInterface
             return $result;
         }
 
-        // Batch fetch missing references
-        $response = $this->httpClient->request('POST', $this->alteredCoreUrl.'/api/cards/batch', [
-            'json' => ['references' => $missing],
-            'query' => ['locale' => $locale],
-        ]);
+        // Batch fetch missing references in chunks of CARD_BATCH_SIZE (<= CardApi's 200-ref cap).
+        foreach (array_chunk(array_values(array_unique($missing)), self::CARD_BATCH_SIZE) as $chunk) {
+            $response = $this->httpClient->request('POST', $this->alteredCoreUrl.'/api/cards/batch', [
+                'json' => ['references' => $chunk],
+                'query' => ['locale' => $locale],
+            ]);
 
-        $cards = $response->toArray();
+            $cards = $response->toArray();
 
-        // Index by reference and cache individually
-        foreach ($cards as $card) {
-            $ref = $card['reference'] ?? null;
-            if (!$ref) {
-                continue;
+            // Index by reference and cache individually
+            foreach ($cards as $card) {
+                $ref = $card['reference'] ?? null;
+                if (!$ref) {
+                    continue;
+                }
+
+                $result[$ref] = $card;
+
+                $cacheKey = 'card_'.md5($ref.'_'.$locale);
+                $this->cache->delete($cacheKey);
+                $this->cache->get($cacheKey, function (ItemInterface $item) use ($card) {
+                    $item->expiresAfter(3600);
+                    $item->tag(self::CARD_CACHE_TAG);
+
+                    return $card;
+                });
             }
-
-            $result[$ref] = $card;
-
-            $cacheKey = 'card_'.md5($ref.'_'.$locale);
-            $this->cache->delete($cacheKey);
-            $this->cache->get($cacheKey, function (ItemInterface $item) use ($card) {
-                $item->expiresAfter(3600);
-                $item->tag(self::CARD_CACHE_TAG);
-
-                return $card;
-            });
         }
 
         return $result;
     }
 
     /**
-     * Fetch card data for a list of references from altered-core.
+     * Fetch card data for a single reference from altered-core, or null if not found.
      * Results are cached per reference for 1 hour.
      *
-     * @return array<string, array> reference => card data
+     * @return array<string, mixed>|null
      */
-    public function getCardByReferences(string $reference, string $locale = 'en'): array
+    public function getCardByReferences(string $reference, string $locale = 'en'): ?array
     {
         $cacheKey = 'card_'.md5($reference.'_'.$locale);
         $cached = $this->cache->get($cacheKey, function (ItemInterface $item) {
@@ -114,10 +119,25 @@ class AlteredCoreClient implements CardDataProviderInterface
             return $cached;
         }
 
-        // Batch fetch missing references
-        $response = $this->httpClient->request('GET', $this->alteredCoreUrl.'/api/cards/reference/'.$reference.'?locale='.$locale);
+        try {
+            $response = $this->httpClient->request(
+                'GET',
+                $this->alteredCoreUrl.'/api/cards/reference/'.rawurlencode($reference),
+                ['query' => ['locale' => $locale]],
+            );
 
-        $card = $response->toArray();
+            if (200 !== $response->getStatusCode()) {
+                return null;
+            }
+
+            $card = $response->toArray();
+        } catch (HttpExceptionInterface|DecodingExceptionInterface) {
+            return null;
+        }
+
+        if ([] === $card) {
+            return null;
+        }
 
         $this->cache->delete($cacheKey);
         $this->cache->get($cacheKey, function (ItemInterface $item) use ($card) {

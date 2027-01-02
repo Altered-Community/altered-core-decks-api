@@ -51,6 +51,7 @@ class FrontierPoolDeckTest extends WebTestCase
             'sub' => 'user-frontier-pool',
             'preferred_username' => 'testuser',
             'email' => 'test@test.com',
+            'scope' => 'openid read-decks write-deck',
             'iss' => 'dev',
             'iat' => time(),
             'exp' => time() + 3600,

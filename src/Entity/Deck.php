@@ -34,6 +34,7 @@ use Symfony\Component\Validator\Constraints as Assert;
             paginationMaximumItemsPerPage: 1000,
             paginationClientItemsPerPage: true,
             normalizationContext: ['groups' => ['deck:read']],
+            security: "is_granted('ROLE_SCOPE_READ_DECKS')",
             provider: DeckCollectionProvider::class,
         ),
         new Get(
@@ -44,17 +45,20 @@ use Symfony\Component\Validator\Constraints as Assert;
         new Post(
             normalizationContext: ['groups' => ['deck:read']],
             denormalizationContext: ['groups' => ['deck:write']],
+            security: "is_granted('ROLE_SCOPE_WRITE_DECK')",
             processor: DeckStateProcessor::class,
         ),
         new Patch(
+            requirements: ['id' => '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'],
             normalizationContext: ['groups' => ['deck:read']],
             denormalizationContext: ['groups' => ['deck:write']],
+            security: "is_granted('ROLE_SCOPE_WRITE_DECK') and object.getUser().getUserIdentifier() == user.getUserIdentifier()",
             provider: DeckItemProvider::class,
             processor: DeckStateProcessor::class,
         ),
         new Delete(
             requirements: ['id' => '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'],
-            security: "is_granted('ROLE_USER') and object.getUser().getUserIdentifier() == user.getUserIdentifier()",
+            security: "is_granted('ROLE_SCOPE_WRITE_DECK') and object.getUser().getUserIdentifier() == user.getUserIdentifier()",
             provider: DeckItemProvider::class,
         ),
     ],
@@ -81,11 +85,13 @@ class Deck
     #[ORM\Column(length: 150)]
     #[Assert\NotBlank]
     #[Assert\Length(max: 150)]
+    #[Assert\Regex(pattern: '/\x00/', match: false, message: 'Null bytes are not allowed.')]
     #[Groups(['deck:read', 'deck:write'])]
     private string $name;
 
     #[ORM\Column(type: 'text', nullable: true)]
     #[Assert\Length(max: 5000)]
+    #[Assert\Regex(pattern: '/\x00/', match: false, message: 'Null bytes are not allowed.')]
     #[Groups(['deck:read', 'deck:write'])]
     private ?string $description = null;
 
@@ -108,6 +114,7 @@ class Deck
 
     /** @var Collection<int, DeckCard> */
     #[ORM\OneToMany(targetEntity: DeckCard::class, mappedBy: 'deck', cascade: ['persist', 'remove'], orphanRemoval: true)]
+    #[Assert\Count(max: 250)]
     #[Assert\Valid]
     #[Groups(['deck:read:detail', 'deck:write'])]
     private Collection $deckCards;
@@ -147,6 +154,8 @@ class Deck
     private ?string $frontierPool = null;
 
     #[ORM\Column(length: 255, nullable: true, unique: true)]
+    #[Assert\Length(max: 255)]
+    #[Assert\Regex(pattern: '/\x00/', match: false, message: 'Null bytes are not allowed.')]
     #[Groups(['deck:read', 'deck:write'])]
     private ?string $alteredId = null;
 

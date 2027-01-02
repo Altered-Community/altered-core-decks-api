@@ -4,6 +4,7 @@ namespace App\State;
 
 use ApiPlatform\Metadata\Operation;
 use ApiPlatform\State\ProcessorInterface;
+use ApiPlatform\Validator\Exception\ValidationException;
 use App\Client\CardDataProviderFactory;
 use App\Entity\Deck;
 use App\Entity\DeckCard;
@@ -11,11 +12,14 @@ use App\Entity\User;
 use App\Enum\DeckFormat;
 use App\Repository\FrontierPoolRepository;
 use App\Service\DeckLegalityChecker;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
+use Symfony\Component\Validator\ConstraintViolation;
+use Symfony\Component\Validator\ConstraintViolationList;
 
 class DeckStateProcessor implements ProcessorInterface
 {
@@ -42,6 +46,7 @@ class DeckStateProcessor implements ProcessorInterface
             }
             $user = $this->em->getReference(User::class, $currentUser->getId());
             $data->setUser($user);
+            $this->assertNoDuplicateCardReferences($data);
         } else {
             $data->setUpdatedAt(new \DateTimeImmutable());
             $this->assertSealedFormatIsImmutable($data);
@@ -75,7 +80,26 @@ class DeckStateProcessor implements ProcessorInterface
         $data->setStats($this->computeStats($data, $cardsData ?? []));
 
         $this->em->persist($data);
-        $this->em->flush();
+        try {
+            $this->em->flush();
+        } catch (UniqueConstraintViolationException $e) {
+            if (str_contains($e->getMessage(), 'uniq_deck_card')) {
+                throw new UnprocessableEntityHttpException('Duplicate cardReference in deckCards.', $e);
+            }
+
+            $violations = new ConstraintViolationList([
+                new ConstraintViolation(
+                    'This deck already exists.',
+                    'This deck already exists.',
+                    [],
+                    $data,
+                    'alteredId',
+                    $data->getAlteredId(),
+                ),
+            ]);
+
+            throw new ValidationException($violations, 0, $e);
+        }
 
         return $data;
     }
@@ -97,7 +121,8 @@ class DeckStateProcessor implements ProcessorInterface
             return [];
         }
 
-        $locale = $this->requestStack->getCurrentRequest()?->query->get('locale', 'fr') ?? 'fr';
+        $rawLocale = $this->requestStack->getCurrentRequest()?->query->all()['locale'] ?? null;
+        $locale = is_string($rawLocale) && '' !== $rawLocale ? $rawLocale : 'fr';
 
         try {
             return $this->cardDataProviderFactory->getProvider()->getCardsByReferences($references, $locale);
@@ -189,6 +214,18 @@ class DeckStateProcessor implements ProcessorInterface
      * altered-draft's own sync flow), so a later switch would masquerade as one without
      * ever having gone through pool binding.
      */
+    private function assertNoDuplicateCardReferences(Deck $deck): void
+    {
+        $seen = [];
+        foreach ($deck->getDeckCards() as $card) {
+            $ref = $card->getCardReference();
+            if (isset($seen[$ref])) {
+                throw new UnprocessableEntityHttpException(sprintf('Duplicate cardReference "%s" in deckCards.', $ref));
+            }
+            $seen[$ref] = true;
+        }
+    }
+
     private function assertSealedFormatIsImmutable(Deck $deck): void
     {
         $originalFormat = $this->em->getUnitOfWork()->getOriginalEntityData($deck)['format'] ?? null;

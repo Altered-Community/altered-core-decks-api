@@ -8,6 +8,7 @@ use ApiPlatform\Metadata\Patch;
 use App\Entity\Deck;
 use App\Entity\User;
 use App\Repository\DeckRepository;
+use App\Security\KeycloakAuthenticator;
 use App\State\DeckItemProvider;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\TestCase;
@@ -35,10 +36,11 @@ class DeckItemProviderTest extends TestCase
         return $user;
     }
 
-    private function deck(bool $isPublic, string $ownerId): Deck
+    private function deck(bool $isPublic, string $ownerId, bool $isDraft = false): Deck
     {
         $deck = $this->createStub(Deck::class);
         $deck->method('getIsPublic')->willReturn($isPublic);
+        $deck->method('getIsDraft')->willReturn($isDraft);
         $deck->method('getUser')->willReturn($this->user($ownerId));
 
         return $deck;
@@ -52,10 +54,21 @@ class DeckItemProviderTest extends TestCase
         return $repo;
     }
 
-    private function security(?User $user): Security
+    /**
+     * @param list<string>|null $grantedRoles
+     */
+    private function security(?User $user, ?array $grantedRoles = null): Security
     {
+        $roles = $grantedRoles ?? (null === $user ? [] : [
+            KeycloakAuthenticator::ROLE_SCOPE_READ_DECKS,
+            KeycloakAuthenticator::ROLE_SCOPE_WRITE_DECK,
+        ]);
+
         $security = $this->createStub(Security::class);
         $security->method('getUser')->willReturn($user);
+        $security->method('isGranted')->willReturnCallback(
+            static fn (mixed $attribute): bool => is_string($attribute) && in_array($attribute, $roles, true)
+        );
 
         return $security;
     }
@@ -232,5 +245,45 @@ class DeckItemProviderTest extends TestCase
             ->provide(new Delete(), ['id' => 'any']);
 
         self::assertSame($deck, $result);
+    }
+
+    // ── Draft & OAuth scope enforcement ───────────────────────────────────────
+
+    public function testGetPublicDraftDeckWithoutAuthThrows401(): void
+    {
+        $this->expectException(UnauthorizedHttpException::class);
+
+        $this->provider($this->repo($this->deck(true, self::OWNER_ID, isDraft: true)), $this->security(null))
+            ->provide(new Get(), ['id' => 'any']);
+    }
+
+    public function testGetPrivateDeckByOwnerWithoutReadScopeThrows403(): void
+    {
+        $this->expectException(AccessDeniedHttpException::class);
+
+        $this->provider(
+            $this->repo($this->deck(false, self::OWNER_ID)),
+            $this->security($this->user(self::OWNER_ID), ['ROLE_USER']),
+        )->provide(new Get(), ['id' => 'any']);
+    }
+
+    public function testPatchOwnDeckWithoutWriteScopeThrows403(): void
+    {
+        $this->expectException(AccessDeniedHttpException::class);
+
+        $this->provider(
+            $this->repo($this->deck(false, self::OWNER_ID)),
+            $this->security($this->user(self::OWNER_ID), [KeycloakAuthenticator::ROLE_SCOPE_READ_DECKS]),
+        )->provide(new Patch(), ['id' => 'any']);
+    }
+
+    public function testDeleteOwnDeckWithoutWriteScopeThrows403(): void
+    {
+        $this->expectException(AccessDeniedHttpException::class);
+
+        $this->provider(
+            $this->repo($this->deck(false, self::OWNER_ID)),
+            $this->security($this->user(self::OWNER_ID), [KeycloakAuthenticator::ROLE_SCOPE_READ_DECKS]),
+        )->provide(new Delete(), ['id' => 'any']);
     }
 }

@@ -71,7 +71,7 @@ class SyncFrontierPoolCommandTest extends KernelTestCase
         return $this->em->find(Deck::class, $deck->getId());
     }
 
-    private function runCommand(string $command = 'app:frontier:sync-pool', array $input = []): CommandTester
+    private function executeCommand(string $command = 'app:frontier:sync-pool', array $input = []): CommandTester
     {
         $tester = new CommandTester((new Application(self::$kernel))->find($command));
         $tester->execute($input);
@@ -84,7 +84,7 @@ class SyncFrontierPoolCommandTest extends KernelTestCase
         $this->servePool(self::POOL_A, uniqueInFrontier: true);
         $frontier = $this->createDeck(DeckFormat::Frontier, legal: false, frontierPool: null);
 
-        $tester = $this->runCommand();
+        $tester = $this->executeCommand();
 
         self::assertSame(0, $tester->getStatusCode(), $tester->getDisplay());
         $poolA = FrontierPool::fingerprint(self::POOL_A);
@@ -99,11 +99,11 @@ class SyncFrontierPoolCommandTest extends KernelTestCase
     public function testPoolSwitchFlipsFrontierDecksWhoseUniqueLeftThePool(): void
     {
         $this->servePool(self::POOL_A, uniqueInFrontier: true);
-        $this->runCommand();
+        $this->executeCommand();
         $deck = $this->createDeck(DeckFormat::Frontier, legal: true, frontierPool: FrontierPool::fingerprint(self::POOL_A));
 
         $this->servePool(self::POOL_B, uniqueInFrontier: false);
-        $tester = $this->runCommand();
+        $tester = $this->executeCommand();
 
         self::assertSame(0, $tester->getStatusCode(), $tester->getDisplay());
         self::assertStringContainsString('Frontier pool changed', $tester->getDisplay());
@@ -117,9 +117,9 @@ class SyncFrontierPoolCommandTest extends KernelTestCase
     {
         $this->servePool(self::POOL_A, uniqueInFrontier: true);
         $this->createDeck(DeckFormat::Frontier, legal: false, frontierPool: null);
-        $this->runCommand();
+        $this->executeCommand();
 
-        $tester = $this->runCommand();
+        $tester = $this->executeCommand();
 
         self::assertSame(0, $tester->getStatusCode());
         self::assertStringContainsString('Frontier pool unchanged', $tester->getDisplay());
@@ -134,7 +134,7 @@ class SyncFrontierPoolCommandTest extends KernelTestCase
         $standard = $this->createDeck(DeckFormat::Standard, legal: false, frontierPool: null);
         $draft = $this->createDeck(DeckFormat::Frontier, legal: false, frontierPool: null, isDraft: true);
 
-        $this->runCommand();
+        $this->executeCommand();
 
         $standard = $this->reload($standard);
         self::assertFalse($standard->isLegal());
@@ -151,7 +151,7 @@ class SyncFrontierPoolCommandTest extends KernelTestCase
         $this->alteredCoreMock->setResponseFactory(new MockResponse('down', ['http_code' => 503]));
         $deck = $this->createDeck(DeckFormat::Frontier, legal: true, frontierPool: 'old-pool');
 
-        $tester = $this->runCommand();
+        $tester = $this->executeCommand();
 
         self::assertSame(1, $tester->getStatusCode());
         self::assertNull(static::getContainer()->get(FrontierPoolRepository::class)->findCurrent());
@@ -165,7 +165,7 @@ class SyncFrontierPoolCommandTest extends KernelTestCase
         $this->servePool([], uniqueInFrontier: false);
         $deck = $this->createDeck(DeckFormat::Frontier, legal: true, frontierPool: 'old-pool');
 
-        $tester = $this->runCommand();
+        $tester = $this->executeCommand();
 
         self::assertSame(1, $tester->getStatusCode());
         self::assertTrue($this->reload($deck)->isLegal());
@@ -179,7 +179,7 @@ class SyncFrontierPoolCommandTest extends KernelTestCase
             : $allowlist($method, $url, $options));
         $deck = $this->createDeck(DeckFormat::Frontier, legal: true, frontierPool: 'old-pool');
 
-        $tester = $this->runCommand();
+        $tester = $this->executeCommand();
 
         self::assertSame(1, $tester->getStatusCode());
         $deck = $this->reload($deck);
@@ -187,7 +187,7 @@ class SyncFrontierPoolCommandTest extends KernelTestCase
         self::assertSame('old-pool', $deck->getFrontierPool());
 
         $this->servePool(self::POOL_B, uniqueInFrontier: false);
-        $retry = $this->runCommand();
+        $retry = $this->executeCommand();
 
         self::assertSame(0, $retry->getStatusCode());
         self::assertSame(FrontierPool::fingerprint(self::POOL_B), $this->reload($deck)->getFrontierPool());
@@ -196,11 +196,11 @@ class SyncFrontierPoolCommandTest extends KernelTestCase
     public function testCheckSetLegalityStampsFrontierDecksWithTheCurrentPool(): void
     {
         $this->servePool(self::POOL_A, uniqueInFrontier: true);
-        $this->runCommand();
+        $this->executeCommand();
         $frontier = $this->createDeck(DeckFormat::Frontier, legal: false, frontierPool: null);
         $standard = $this->createDeck(DeckFormat::Standard, legal: false, frontierPool: null);
 
-        $tester = $this->runCommand('app:deck:check-set-legality');
+        $tester = $this->executeCommand('app:deck:check-set-legality');
 
         self::assertSame(0, $tester->getStatusCode(), $tester->getDisplay());
         self::assertSame(FrontierPool::fingerprint(self::POOL_A), $this->reload($frontier)->getFrontierPool());
@@ -214,7 +214,7 @@ class SyncFrontierPoolCommandTest extends KernelTestCase
         $this->alteredCoreMock->setResponseFactory(new MockResponse('down', ['http_code' => 503]));
         $standard = $this->createDeck(DeckFormat::Standard, legal: true, frontierPool: null);
 
-        $tester = $this->runCommand('app:deck:check-set-legality');
+        $tester = $this->executeCommand('app:deck:check-set-legality');
 
         self::assertSame(0, $tester->getStatusCode());
         self::assertMatchesRegularExpression('/Skipped \(card fetch failed\)\s+1/', $tester->getDisplay());
