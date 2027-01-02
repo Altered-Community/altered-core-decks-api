@@ -11,6 +11,7 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
 class AlteredCoreClient implements CardDataProviderInterface
 {
     private const string CARD_CACHE_TAG = 'altered_core_card';
+    private const int CARD_BATCH_SIZE = 100;
     private const int CARD_GROUP_PAGE_SIZE = 1000;
 
     public function __construct(
@@ -67,31 +68,33 @@ class AlteredCoreClient implements CardDataProviderInterface
             return $result;
         }
 
-        // Batch fetch missing references
-        $response = $this->httpClient->request('POST', $this->alteredCoreUrl.'/api/cards/batch', [
-            'json' => ['references' => $missing],
-            'query' => ['locale' => $locale],
-        ]);
+        // Batch fetch missing references in chunks of CARD_BATCH_SIZE (<= CardApi's 200-ref cap).
+        foreach (array_chunk(array_values(array_unique($missing)), self::CARD_BATCH_SIZE) as $chunk) {
+            $response = $this->httpClient->request('POST', $this->alteredCoreUrl.'/api/cards/batch', [
+                'json' => ['references' => $chunk],
+                'query' => ['locale' => $locale],
+            ]);
 
-        $cards = $response->toArray();
+            $cards = $response->toArray();
 
-        // Index by reference and cache individually
-        foreach ($cards as $card) {
-            $ref = $card['reference'] ?? null;
-            if (!$ref) {
-                continue;
+            // Index by reference and cache individually
+            foreach ($cards as $card) {
+                $ref = $card['reference'] ?? null;
+                if (!$ref) {
+                    continue;
+                }
+
+                $result[$ref] = $card;
+
+                $cacheKey = 'card_'.md5($ref.'_'.$locale);
+                $this->cache->delete($cacheKey);
+                $this->cache->get($cacheKey, function (ItemInterface $item) use ($card) {
+                    $item->expiresAfter(3600);
+                    $item->tag(self::CARD_CACHE_TAG);
+
+                    return $card;
+                });
             }
-
-            $result[$ref] = $card;
-
-            $cacheKey = 'card_'.md5($ref.'_'.$locale);
-            $this->cache->delete($cacheKey);
-            $this->cache->get($cacheKey, function (ItemInterface $item) use ($card) {
-                $item->expiresAfter(3600);
-                $item->tag(self::CARD_CACHE_TAG);
-
-                return $card;
-            });
         }
 
         return $result;

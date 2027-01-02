@@ -69,4 +69,42 @@ class AlteredCoreClientTest extends TestCase
         $clientEmpty = new AlteredCoreClient($httpEmpty, new TagAwareAdapter(new ArrayAdapter()), 'http://core');
         self::assertNull($clientEmpty->getCardByReferences('EMPTY_CARD'));
     }
+
+    public function testGetCardsByReferencesChunksRequestsOver200References(): void
+    {
+        $chunkSizes = [];
+        $http = new MockHttpClient(static function (string $method, string $url, array $options) use (&$chunkSizes): MockResponse {
+            self::assertSame('POST', $method);
+            self::assertStringContainsString('/api/cards/batch', $url);
+            $body = json_decode((string) ($options['body'] ?? ''), true);
+            self::assertIsArray($body);
+            $refs = $body['references'] ?? [];
+            self::assertIsArray($refs);
+            $chunkSizes[] = count($refs);
+
+            $payload = array_map(
+                static fn (string $ref): array => ['reference' => $ref, 'name' => 'Card '.$ref],
+                $refs,
+            );
+
+            return FrontierFixtures::json($payload);
+        });
+
+        $client = new AlteredCoreClient($http, new TagAwareAdapter(new ArrayAdapter()), 'http://core');
+        $references = array_map(static fn (int $i): string => sprintf('ALT_CORE_B_AX_%03d_C', $i), range(1, 250));
+        // Include duplicates to verify they are deduplicated before chunking
+        $withDuplicates = array_merge($references, ['ALT_CORE_B_AX_001_C', 'ALT_CORE_B_AX_250_C']);
+
+        $cards = $client->getCardsByReferences($withDuplicates, 'en');
+
+        self::assertSame([100, 100, 50], $chunkSizes);
+        self::assertCount(250, $cards);
+        self::assertSame('Card ALT_CORE_B_AX_001_C', $cards['ALT_CORE_B_AX_001_C']['name']);
+        self::assertSame('Card ALT_CORE_B_AX_250_C', $cards['ALT_CORE_B_AX_250_C']['name']);
+
+        // Second call must be served entirely from cache
+        $cached = $client->getCardsByReferences($references, 'en');
+        self::assertSame([100, 100, 50], $chunkSizes);
+        self::assertCount(250, $cached);
+    }
 }

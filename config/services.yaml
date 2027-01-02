@@ -2,6 +2,7 @@ parameters:
     default_empty_string: ''
     keycloak_base_url: '%env(KEYCLOAK_BASE_URL)%'
     keycloak_realm: '%env(KEYCLOAK_REALM)%'
+    keycloak_issuer: '%env(default:default_empty_string:KEYCLOAK_ISSUER)%'
     keycloak_client_id: '%env(KEYCLOAK_CLIENT_ID)%'
     keycloak_client_secret: '%env(KEYCLOAK_CLIENT_SECRET)%'
 
@@ -24,6 +25,7 @@ services:
             $appSecret: '%env(APP_SECRET)%'
             $devAuthEnabled: '%env(bool:DEV_AUTH_ENABLED)%'
             $appEnv: '%kernel.environment%'
+            $keycloakIssuer: '%keycloak_issuer%'
 
     App\Security\KeycloakAuthenticator:
         arguments:
@@ -97,6 +99,7 @@ when@prod:
                 $appSecret: '%env(APP_SECRET)%'
                 $devAuthEnabled: false
                 $appEnv: '%kernel.environment%'
+                $keycloakIssuer: '%keycloak_issuer%'
 
         App\Controller\DevAuthController:
             arguments:

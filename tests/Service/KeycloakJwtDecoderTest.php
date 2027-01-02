@@ -53,6 +53,7 @@ class KeycloakJwtDecoderTest extends TestCase
         string $appSecret = self::APP_SECRET,
         string $keycloakBaseUrl = self::KEYCLOAK_BASE_URL,
         string $keycloakRealm = self::KEYCLOAK_REALM,
+        string $keycloakIssuer = '',
     ): KeycloakJwtDecoder {
         $jwksJson = (string) json_encode($this->rsa['jwks']);
         $httpClient = new MockHttpClient(
@@ -70,6 +71,7 @@ class KeycloakJwtDecoderTest extends TestCase
             appSecret: $appSecret,
             devAuthEnabled: $devAuthEnabled,
             appEnv: $appEnv,
+            keycloakIssuer: $keycloakIssuer,
         );
     }
 
@@ -204,5 +206,66 @@ class KeycloakJwtDecoderTest extends TestCase
         $this->expectException(\UnexpectedValueException::class);
 
         $decoder->decode($header.'.'.$payload.'.');
+    }
+
+    public function testUsesExplicitKeycloakIssuerWhenConfigured(): void
+    {
+        $decoder = $this->makeDecoder(
+            keycloakBaseUrl: 'http://keycloak-internal:8080',
+            keycloakRealm: 'players',
+            keycloakIssuer: 'https://auth.altered.re/realms/players/',
+        );
+
+        $validToken = $this->signRsaToken([
+            'sub' => '11111111-1111-1111-1111-111111111111',
+            'iss' => 'https://auth.altered.re/realms/players',
+            'iat' => time(),
+            'exp' => time() + 300,
+        ]);
+
+        $decoded = $decoder->decode($validToken);
+        self::assertSame('https://auth.altered.re/realms/players', $decoded->iss);
+
+        $internalIssToken = $this->signRsaToken([
+            'sub' => '11111111-1111-1111-1111-111111111111',
+            'iss' => 'http://keycloak-internal:8080/realms/players',
+            'iat' => time(),
+            'exp' => time() + 300,
+        ]);
+
+        $this->expectException(\UnexpectedValueException::class);
+        $this->expectExceptionMessage('Invalid token issuer.');
+
+        $decoder->decode($internalIssToken);
+    }
+
+    public function testRejectsKeycloakTokenWithoutExpClaim(): void
+    {
+        $decoder = $this->makeDecoder();
+        $token = $this->signRsaToken([
+            'sub' => '11111111-1111-1111-1111-111111111111',
+            'iss' => self::EXPECTED_ISSUER,
+            'iat' => time(),
+        ]);
+
+        $this->expectException(\UnexpectedValueException::class);
+        $this->expectExceptionMessage('Token missing exp claim.');
+
+        $decoder->decode($token);
+    }
+
+    public function testRejectsDevTokenWithoutExpClaim(): void
+    {
+        $decoder = $this->makeDecoder(devAuthEnabled: true, appEnv: 'dev');
+        $token = JWT::encode([
+            'sub' => 'dev-user-1',
+            'iss' => 'dev',
+            'iat' => time(),
+        ], self::APP_SECRET, 'HS256');
+
+        $this->expectException(\UnexpectedValueException::class);
+        $this->expectExceptionMessage('Token missing exp claim.');
+
+        $decoder->decode($token);
     }
 }

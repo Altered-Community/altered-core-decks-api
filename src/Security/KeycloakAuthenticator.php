@@ -37,7 +37,7 @@ class KeycloakAuthenticator extends AbstractAuthenticator
     {
         $authorization = $request->headers->get('Authorization');
 
-        return null !== $authorization && str_starts_with($authorization, 'Bearer ');
+        return null !== $authorization && 0 === stripos($authorization, 'Bearer ');
     }
 
     public function authenticate(Request $request): Passport
@@ -58,12 +58,21 @@ class KeycloakAuthenticator extends AbstractAuthenticator
             throw new AuthenticationException('Token missing sub claim.');
         }
 
+        $scopes = $this->extractScopes($decoded);
+        $hasDeckScope = in_array(self::SCOPE_READ_DECKS, $scopes, true)
+            || in_array(self::SCOPE_WRITE_DECK, $scopes, true);
+
         $passport = new SelfValidatingPassport(
-            new UserBadge($keycloakId, function (string $keycloakId) use ($decoded): User {
+            new UserBadge($keycloakId, function (string $keycloakId) use ($decoded, $hasDeckScope): User {
+                if (!$hasDeckScope) {
+                    return $this->userRepository->findByKeycloakId($keycloakId)
+                        ?? $this->buildTransientUser($keycloakId, $decoded);
+                }
+
                 return $this->findOrCreateUser($keycloakId, $decoded);
             })
         );
-        $passport->setAttribute('oauth_scopes', $this->extractScopes($decoded));
+        $passport->setAttribute('oauth_scopes', $scopes);
 
         return $passport;
     }
@@ -147,6 +156,21 @@ class KeycloakAuthenticator extends AbstractAuthenticator
         $user->setUpdatedAt(new \DateTimeImmutable());
 
         $this->em->flush();
+
+        return $user;
+    }
+
+    /**
+     * Builds an unpersisted User for tokens carrying no deck scopes so endpoints
+     * like /api/me and public routes work without writing rows to the database.
+     */
+    private function buildTransientUser(string $keycloakId, object $decoded): User
+    {
+        $user = new User();
+        $user->setKeycloakId($keycloakId);
+        $user->setEmail($this->sanitizeClaim($decoded->email ?? $decoded->preferred_username ?? null, 255));
+        $user->setUsername($this->sanitizeClaim($decoded->pseudo ?? $decoded->preferred_username ?? $decoded->name ?? null, 100));
+        $user->setLocale($this->sanitizeClaim($decoded->locale ?? null, 10));
 
         return $user;
     }

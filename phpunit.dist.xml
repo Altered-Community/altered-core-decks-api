@@ -21,6 +21,7 @@
         <testsuite name="Unit">
             <directory>tests/Client</directory>
             <directory>tests/Entity</directory>
+            <directory>tests/Security</directory>
             <directory>tests/Serializer</directory>
             <directory>tests/Service</directory>
             <directory>tests/State</directory>

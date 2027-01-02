@@ -67,7 +67,7 @@ class DeckUpvoteRepository extends ServiceEntityRepository
      */
     public function findUpvotedDeckIdsByUser(array $decks, User $user): array
     {
-        if (empty($decks)) {
+        if (empty($decks) || null === $user->getId()) {
             return [];
         }
 

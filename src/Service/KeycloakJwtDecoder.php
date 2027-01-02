@@ -19,32 +19,44 @@ final readonly class KeycloakJwtDecoder
         private string $appSecret,
         private bool $devAuthEnabled,
         private string $appEnv = 'prod',
+        private string $keycloakIssuer = '',
     ) {
     }
 
     public function decode(string $token): object
     {
-        if ($this->isDevAuthAllowed()) {
-            $parts = explode('.', $token);
-            if (3 === count($parts)) {
-                $payload = json_decode(base64_decode(strtr($parts[1], '-_', '+/')), true);
-                if (is_array($payload) && ($payload['iss'] ?? null) === 'dev') {
-                    $decoded = JWT::decode($token, new Key($this->appSecret, 'HS256'));
-                    if (($decoded->iss ?? null) !== 'dev') {
-                        throw new \UnexpectedValueException('Invalid token issuer.');
-                    }
+        if ('' === $token || str_contains($token, "\0") || 1 === preg_match('/\s/', $token)) {
+            throw new \UnexpectedValueException('Malformed token.');
+        }
 
-                    return $decoded;
+        $parts = explode('.', $token);
+        if (3 !== count($parts)) {
+            throw new \UnexpectedValueException('Malformed token.');
+        }
+
+        if ($this->isDevAuthAllowed()) {
+            $rawPayload = base64_decode(strtr($parts[1], '-_', '+/'), true);
+            $payload = is_string($rawPayload) ? json_decode($rawPayload, true) : null;
+            if (is_array($payload) && ($payload['iss'] ?? null) === 'dev') {
+                $decoded = JWT::decode($token, new Key($this->appSecret, 'HS256'));
+                if (($decoded->iss ?? null) !== 'dev') {
+                    throw new \UnexpectedValueException('Invalid token issuer.');
                 }
+
+                $this->assertExpirationClaim($decoded);
+
+                return $decoded;
             }
         }
 
         $decoded = JWT::decode($token, JWK::parseKeySet($this->getJwks()));
 
         $issuer = $decoded->iss ?? null;
-        if (!is_string($issuer) || $issuer !== $this->expectedIssuer()) {
+        if (!is_string($issuer) || !hash_equals($this->expectedIssuer(), $issuer)) {
             throw new \UnexpectedValueException('Invalid token issuer.');
         }
+
+        $this->assertExpirationClaim($decoded);
 
         return $decoded;
     }
@@ -56,8 +68,20 @@ final readonly class KeycloakJwtDecoder
             && '' !== $this->appSecret;
     }
 
+    private function assertExpirationClaim(object $decoded): void
+    {
+        if (!isset($decoded->exp) || (!is_int($decoded->exp) && !is_float($decoded->exp))) {
+            throw new \UnexpectedValueException('Token missing exp claim.');
+        }
+    }
+
     private function expectedIssuer(): string
     {
+        $configured = rtrim(trim($this->keycloakIssuer), '/');
+        if ('' !== $configured) {
+            return $configured;
+        }
+
         $baseUrl = rtrim(trim($this->keycloakBaseUrl), '/');
         $realm = trim($this->keycloakRealm, '/ ');
         if ('' === $baseUrl || '' === $realm) {
